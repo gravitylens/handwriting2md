@@ -1,0 +1,28 @@
+# requirements-cuda.txt — Ubuntu + NVIDIA GPU
+# Install with: pip install -r requirements-cuda.txt
+#
+# PyTorch with CUDA 12.1 (adjust the index URL for your CUDA version)
+# See https://pytorch.org/get-started/locally/ for other CUDA versions
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch>=2.3.0
+torchvision>=0.18.0
+
+# HuggingFace stack
+transformers>=4.49.0
+accelerate>=0.28.0
+sentencepiece
+qwen-vl-utils>=0.0.8
+
+# 4-bit / 8-bit quantization (fits 7B in ~5 GB VRAM, 72B in ~40 GB)
+bitsandbytes>=0.43.0
+
+# Flash Attention 2 — ~2x throughput on Ampere (A10, A100, 3090+) and Ada GPUs
+# Requires CUDA toolkit headers; may take a few minutes to compile
+flash-attn>=2.5.0 --no-build-isolation
+
+# Image + PDF
+Pillow>=10.0.0
+pymupdf>=1.24.0
+
+# Optional: progress bars
+tqdm>=4.66.0

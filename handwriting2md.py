@@ -25,7 +25,11 @@ PDF_EXT = ".pdf"
 # Use --backend transformers to force the original HuggingFace path
 DEFAULT_MODEL_MLX = "mlx-community/Qwen2.5-VL-7B-Instruct-4bit"
 DEFAULT_MODEL_TRANSFORMERS = "Qwen/Qwen2.5-VL-7B-Instruct"
-DEFAULT_MODEL = DEFAULT_MODEL_MLX  # mlx is the default on macOS
+
+# Auto-select backend: mlx on macOS, transformers everywhere else
+_ON_MACOS = sys.platform == "darwin"
+DEFAULT_BACKEND = "mlx" if _ON_MACOS else "transformers"
+DEFAULT_MODEL = DEFAULT_MODEL_MLX if _ON_MACOS else DEFAULT_MODEL_TRANSFORMERS
 
 SYSTEM_PROMPT = (
     "You are an expert transcriptionist. "
@@ -113,7 +117,7 @@ _hf_model = None
 _hf_processor = None
 
 
-def _load_hf(model_id: str, verbose: bool = True):
+def _load_hf(model_id: str, verbose: bool = True, quantize: str | None = None):
     global _hf_model, _hf_processor
     if _hf_model is not None:
         return _hf_model, _hf_processor
@@ -133,16 +137,53 @@ def _load_hf(model_id: str, verbose: bool = True):
         hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
     ) else "cpu"
 
+    # Build optional BitsAndBytes quantization config (CUDA only)
+    bnb_config = None
+    if quantize and device == "cuda":
+        try:
+            from transformers import BitsAndBytesConfig
+            if quantize == "4bit":
+                bnb_config = BitsAndBytesConfig(
+                    load_in_4bit=True,
+                    bnb_4bit_use_double_quant=True,
+                    bnb_4bit_quant_type="nf4",
+                    bnb_4bit_compute_dtype=torch.bfloat16,
+                )
+            elif quantize == "8bit":
+                bnb_config = BitsAndBytesConfig(load_in_8bit=True)
+        except ImportError:
+            print("WARNING: bitsandbytes not installed — ignoring --quantize.", file=sys.stderr)
+    elif quantize and device != "cuda":
+        print(f"WARNING: --quantize is only supported on CUDA, ignoring on {device.upper()}.", file=sys.stderr)
+
+    # Use Flash Attention 2 on CUDA if available (free ~2x speedup on Ampere+)
+    attn_impl = "eager"
+    if device == "cuda":
+        try:
+            import flash_attn  # noqa: F401
+            attn_impl = "flash_attention_2"
+        except ImportError:
+            pass
+
     if verbose:
-        print(f"[handwriting2md] Loading model '{model_id}' on {device.upper()} via transformers …")
-        print("  (First run downloads ~15 GB — subsequent runs use the local cache.)\n")
+        quant_note = f" [{quantize}]" if bnb_config else ""
+        attn_note = " + FlashAttn2" if attn_impl == "flash_attention_2" else ""
+        print(f"[handwriting2md] Loading model '{model_id}'{quant_note} on {device.upper()}{attn_note} …")
+        print("  (First run downloads model weights — subsequent runs use the local cache.)\n")
 
     dtype = torch.bfloat16 if device != "cpu" else torch.float32
-    _hf_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        model_id, torch_dtype=dtype,
-        device_map=device if device != "mps" else None,
+    load_kwargs = dict(
+        torch_dtype=dtype,
+        attn_implementation=attn_impl,
     )
-    if device == "mps":
+    if bnb_config:
+        load_kwargs["quantization_config"] = bnb_config
+        load_kwargs["device_map"] = "auto"  # bitsandbytes needs device_map=auto
+    elif device != "mps":
+        load_kwargs["device_map"] = device
+
+    _hf_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(model_id, **load_kwargs)
+    if device == "mps" and not bnb_config:
         _hf_model = _hf_model.to("mps")
     _hf_model.eval()
 
@@ -152,11 +193,11 @@ def _load_hf(model_id: str, verbose: bool = True):
     return _hf_model, _hf_processor
 
 
-def _transcribe_hf(image_path: Path, model_id: str) -> str:
+def _transcribe_hf(image_path: Path, model_id: str, quantize: str | None = None) -> str:
     import torch
     from qwen_vl_utils import process_vision_info
 
-    model, processor = _load_hf(model_id)
+    model, processor = _load_hf(model_id, quantize=quantize)
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -184,11 +225,16 @@ def _transcribe_hf(image_path: Path, model_id: str) -> str:
 # Unified entry point
 # ─────────────────────────────────────────────────────────────────────────────
 
-def transcribe_image(image_path: Path, model_id: str, backend: str = "mlx") -> str:
+def transcribe_image(
+    image_path: Path,
+    model_id: str,
+    backend: str = "mlx",
+    quantize: str | None = None,
+) -> str:
     """Return Markdown transcription of a single handwritten image."""
     if backend == "mlx":
         return _transcribe_mlx(image_path, model_id)
-    return _transcribe_hf(image_path, model_id)
+    return _transcribe_hf(image_path, model_id, quantize=quantize)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -321,7 +367,8 @@ def process_image_file(
     output_dir: Path | None,
     model_id: str,
     verbose: bool,
-    backend: str = "mlx",
+    backend: str = DEFAULT_BACKEND,
+    quantize: str | None = None,
 ) -> Path:
     """Transcribe one image and write <stem>.md.  Returns the output path."""
     clean_stem, tags = parse_filename_tags(image_path.stem)
@@ -332,7 +379,7 @@ def process_image_file(
         print(f"  ✦ {image_path.name} → {out_path.relative_to(Path.cwd()) if out_path.is_relative_to(Path.cwd()) else out_path}")
 
     t0 = time.time()
-    markdown = transcribe_image(image_path, model_id, backend=backend)
+    markdown = transcribe_image(image_path, model_id, backend=backend, quantize=quantize)
     elapsed = time.time() - t0
 
     date = extract_date(markdown)
@@ -352,7 +399,8 @@ def process_pdf_file(
     output_dir: Path | None,
     model_id: str,
     verbose: bool,
-    backend: str = "mlx",
+    backend: str = DEFAULT_BACKEND,
+    quantize: str | None = None,
 ) -> Path:
     """Convert PDF pages to images, transcribe each, combine into one .md file."""
     if verbose:
@@ -368,7 +416,7 @@ def process_pdf_file(
         if verbose:
             print(f"    page {i}/{len(page_paths)} …", end=" ", flush=True)
         t0 = time.time()
-        md = transcribe_image(page_path, model_id, backend=backend)
+        md = transcribe_image(page_path, model_id, backend=backend, quantize=quantize)
         elapsed = time.time() - t0
         if verbose:
             print(f"{elapsed:.1f}s")
@@ -475,8 +523,21 @@ Examples:
     parser.add_argument(
         "--backend", "-b",
         choices=["mlx", "transformers"],
-        default="mlx",
-        help="Inference backend: 'mlx' (default, fast on Apple Silicon) or 'transformers' (CUDA/CPU).",
+        default=DEFAULT_BACKEND,
+        help=(
+            f"Inference backend (default: '{DEFAULT_BACKEND}'). "
+            "'mlx' = Apple Silicon via MLX; 'transformers' = HuggingFace (CUDA/CPU)."
+        ),
+    )
+    parser.add_argument(
+        "--quantize",
+        choices=["4bit", "8bit"],
+        default=None,
+        help=(
+            "Quantize the model with bitsandbytes (transformers backend + CUDA only). "
+            "4bit fits the 7B model in ~5 GB VRAM; 8bit in ~8 GB. "
+            "Requires: pip install bitsandbytes"
+        ),
     )
     parser.add_argument(
         "--quiet", "-q",
@@ -486,9 +547,11 @@ Examples:
 
     args = parser.parse_args()
 
-    # Auto-select model default based on backend if the user didn't pass --model explicitly
-    if args.model == DEFAULT_MODEL and args.backend == "transformers":
+    # Auto-select model default based on backend if user didn't pass --model explicitly
+    if args.model == DEFAULT_MODEL_MLX and args.backend == "transformers":
         args.model = DEFAULT_MODEL_TRANSFORMERS
+    elif args.model == DEFAULT_MODEL_TRANSFORMERS and args.backend == "mlx":
+        args.model = DEFAULT_MODEL_MLX
 
     output_dir = Path(args.output) if args.output else None
     verbose = not args.quiet
@@ -509,11 +572,13 @@ Examples:
     outputs: list[Path] = []
 
     for img_path in images:
-        out = process_image_file(img_path, output_dir, args.model, verbose, backend=args.backend)
+        out = process_image_file(img_path, output_dir, args.model, verbose,
+                                 backend=args.backend, quantize=args.quantize)
         outputs.append(out)
 
     for pdf_path in pdfs:
-        out = process_pdf_file(pdf_path, output_dir, args.model, verbose, backend=args.backend)
+        out = process_pdf_file(pdf_path, output_dir, args.model, verbose,
+                               backend=args.backend, quantize=args.quantize)
         outputs.append(out)
 
     if verbose:
