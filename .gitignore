@@ -1,0 +1,21 @@
+# Virtual environment
+.venv/
+
+# Model cache (large, re-downloadable)
+# ~/.cache/huggingface is outside the project, but just in case
+.cache/
+
+# Temporary PDF page extractions
+.*_pages/
+
+# Output markdown files (optional — remove if you want to track outputs)
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+
+# macOS
+.DS_Store

@@ -1,0 +1,19 @@
+# Core model inference
+torch>=2.1.0
+torchvision>=0.16.0
+transformers>=4.49.0
+accelerate>=0.28.0
+sentencepiece
+qwen-vl-utils>=0.0.8
+
+# Apple Silicon fast inference (default backend on macOS)
+mlx-vlm>=0.1.0
+
+# Image loading
+Pillow>=10.0.0
+
+# PDF support (pure-Python, no system binaries needed)
+pymupdf>=1.24.0
+
+# Optional: progress bars
+tqdm>=4.66.0
