@@ -1,0 +1,30 @@
+services:
+  handwriting2md:
+    build: .
+    image: handwriting2md
+    restart: unless-stopped
+
+    # ── GPU access ────────────────────────────────────────────────────────────
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    # ── volume mounts ─────────────────────────────────────────────────────────
+    volumes:
+      - /home/jason/Dropbox/RocketBook:/input          # drop files here to be transcribed
+      - ./output:/output        # finished .md files appear here
+      - hf-cache:/cache/huggingface   # persist downloaded model weights
+
+    # ── tunable settings ──────────────────────────────────────────────────────
+    environment:
+      MODEL_ID: "Qwen/Qwen2.5-VL-3B-Instruct"
+      POLL_INTERVAL: "300"      # seconds between scans
+      DPI: "150"                # PDF render resolution
+      QUANTIZE: ""              # set to "4bit" or "8bit" to reduce VRAM usage
+
+volumes:
+  hf-cache:

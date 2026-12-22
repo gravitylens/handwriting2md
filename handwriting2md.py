@@ -17,6 +17,9 @@ import sys
 import time
 from pathlib import Path
 
+# Reduce CUDA memory fragmentation — must be set before torch is imported
+os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+
 # ── image extensions we recognise ────────────────────────────────────────────
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".webp", ".gif"}
 PDF_EXT = ".pdf"
@@ -187,8 +190,10 @@ def _load_hf(model_id: str, verbose: bool = True, quantize: str | None = None):
         _hf_model = _hf_model.to("mps")
     _hf_model.eval()
 
+    # max_pixels caps the vision encoder resolution; 768*28*28 ≈ 602 k px
+    # which fits comfortably in ~12 GB VRAM for both the 3B and 7B models.
     _hf_processor = AutoProcessor.from_pretrained(
-        model_id, min_pixels=256 * 28 * 28, max_pixels=1280 * 28 * 28,
+        model_id, min_pixels=256 * 28 * 28, max_pixels=768 * 28 * 28,
     )
     return _hf_model, _hf_processor
 
@@ -401,12 +406,13 @@ def process_pdf_file(
     verbose: bool,
     backend: str = DEFAULT_BACKEND,
     quantize: str | None = None,
+    dpi: int = 150,
 ) -> Path:
     """Convert PDF pages to images, transcribe each, combine into one .md file."""
     if verbose:
         print(f"  ✦ {pdf_path.name} (PDF) — extracting pages …")
 
-    page_paths = pdf_to_images(pdf_path)
+    page_paths = pdf_to_images(pdf_path, dpi=dpi)
 
     if verbose:
         print(f"    {len(page_paths)} page(s) found")
@@ -517,8 +523,8 @@ Examples:
     parser.add_argument(
         "--dpi",
         type=int,
-        default=200,
-        help="DPI when rendering PDF pages to images (default: 200).",
+        default=150,
+        help="DPI when rendering PDF pages to images (default: 150).",
     )
     parser.add_argument(
         "--backend", "-b",
@@ -578,7 +584,7 @@ Examples:
 
     for pdf_path in pdfs:
         out = process_pdf_file(pdf_path, output_dir, args.model, verbose,
-                               backend=args.backend, quantize=args.quantize)
+                               backend=args.backend, quantize=args.quantize, dpi=args.dpi)
         outputs.append(out)
 
     if verbose:

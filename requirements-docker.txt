@@ -1,0 +1,23 @@
+# requirements-docker.txt — Linux + NVIDIA GPU (no mlx, no flash-attn compilation)
+# Used by the Dockerfile.
+
+# PyTorch with CUDA 12.1
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch==2.5.1+cu121      # last torch built for cu121; newer PyPI builds (cu130) need driver >= 580
+torchvision==0.20.1+cu121
+
+# HuggingFace stack
+transformers>=4.49.0
+accelerate>=0.28.0
+sentencepiece
+qwen-vl-utils>=0.0.8
+
+# 4-bit / 8-bit quantization — lets the 3B model use ~3 GB VRAM
+bitsandbytes>=0.43.0
+
+# Image + PDF
+Pillow>=10.0.0
+pymupdf>=1.24.0
+
+# Progress bars
+tqdm>=4.66.0
