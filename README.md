@@ -69,9 +69,33 @@ options:
                         Default: same folder as each input file.
   --model MODEL_ID, -m  HuggingFace model ID.
                         Default: Qwen/Qwen2.5-VL-7B-Instruct
-  --dpi DPI             DPI when rendering PDF pages (default: 200).
+  --dpi DPI             DPI when rendering PDF pages (default: 150).
   --quiet, -q           Suppress progress output.
 ```
+
+## Docker service
+
+`docker compose up -d --build` runs a service (NVIDIA GPU required) that checks
+an input folder every 5 minutes and writes Markdown to `./output`.
+
+- The input folder defaults to `~/Dropbox/RocketBook`; set `HANDWRITING_INPUT`
+  to use another one.
+- **Input files are deleted after they are transcribed.** Put a copy there if
+  you want to keep the original.
+- An existing transcription is not overwritten; a duplicate name becomes
+  `name (2).md`.
+- `docker ps` shows the container as unhealthy if the service loop stalls.
+- Image package versions are fixed in `constraints-docker.txt`. To upgrade,
+  change the versions there and rebuild. `requirements-cli.lock` records the
+  local virtualenv: `pip install -r requirements-cli.lock` recreates it.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+No GPU, model or extra packages are needed.
 
 ## Model options
 

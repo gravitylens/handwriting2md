@@ -15,7 +15,7 @@ services:
 
     # ── volume mounts ─────────────────────────────────────────────────────────
     volumes:
-      - /home/jason/Dropbox/RocketBook:/input          # drop files here to be transcribed
+      - ${HANDWRITING_INPUT:-${HOME}/Dropbox/RocketBook}:/input  # drop files here to be transcribed
       - ./output:/output        # finished .md files appear here
       - hf-cache:/cache/huggingface   # persist downloaded model weights
 

@@ -14,6 +14,7 @@ import argparse
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -246,14 +247,11 @@ def transcribe_image(
 # PDF → images
 # ─────────────────────────────────────────────────────────────────────────────
 
-def pdf_to_images(pdf_path: Path, dpi: int = 200) -> list[Path]:
+def pdf_to_images(pdf_path: Path, tmp_dir: Path, dpi: int = 200) -> list[Path]:
     """
-    Convert each page of a PDF to a temporary PNG, return the file paths.
+    Convert each page of a PDF to a PNG in tmp_dir, return the file paths.
     Requires either pymupdf (preferred, pure-Python) or pdf2image+poppler.
     """
-    tmp_dir = pdf_path.parent / f".{pdf_path.stem}_pages"
-    tmp_dir.mkdir(exist_ok=True)
-
     # Try pymupdf first (pip install pymupdf, no extra binaries needed)
     try:
         import fitz  # pymupdf
@@ -412,21 +410,23 @@ def process_pdf_file(
     if verbose:
         print(f"  ✦ {pdf_path.name} (PDF) — extracting pages …")
 
-    page_paths = pdf_to_images(pdf_path, dpi=dpi)
+    # Page images go in a system temp folder, never next to the input file.
+    with tempfile.TemporaryDirectory() as tmp:
+        page_paths = pdf_to_images(pdf_path, Path(tmp), dpi=dpi)
 
-    if verbose:
-        print(f"    {len(page_paths)} page(s) found")
+        if verbose:
+            print(f"    {len(page_paths)} page(s) found")
 
-    sections: list[str] = []
-    for i, page_path in enumerate(page_paths, 1):
-        if verbose:
-            print(f"    page {i}/{len(page_paths)} …", end=" ", flush=True)
-        t0 = time.time()
-        md = transcribe_image(page_path, model_id, backend=backend, quantize=quantize)
-        elapsed = time.time() - t0
-        if verbose:
-            print(f"{elapsed:.1f}s")
-        sections.append(md)
+        sections: list[str] = []
+        for i, page_path in enumerate(page_paths, 1):
+            if verbose:
+                print(f"    page {i}/{len(page_paths)} …", end=" ", flush=True)
+            t0 = time.time()
+            md = transcribe_image(page_path, model_id, backend=backend, quantize=quantize)
+            elapsed = time.time() - t0
+            if verbose:
+                print(f"{elapsed:.1f}s")
+            sections.append(md)
 
     combined = "\n\n---\n\n".join(sections)
 
@@ -441,12 +441,6 @@ def process_pdf_file(
 
     if verbose:
         print(f"    ✓ written → {out_path}")
-
-    # Clean up temp images
-    import shutil
-    tmp_dir = pdf_path.parent / f".{pdf_path.stem}_pages"
-    if tmp_dir.exists():
-        shutil.rmtree(tmp_dir)
 
     return out_path
 

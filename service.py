@@ -2,6 +2,8 @@
 """
 handwriting2md service — polls INPUT_DIR every POLL_INTERVAL seconds,
 transcribes supported files to OUTPUT_DIR, then removes them from INPUT_DIR.
+An existing transcription is never overwritten: a second file with the same
+name is written as "name (2).md".
 
 Environment variables (all optional, shown with defaults):
   INPUT_DIR      /input
@@ -15,6 +17,7 @@ Environment variables (all optional, shown with defaults):
 import logging
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -48,6 +51,32 @@ log = logging.getLogger("handwriting2md")
 
 SUPPORTED_EXTS = IMAGE_EXTS | {PDF_EXT}
 
+HEARTBEAT = Path(os.environ.get("HEARTBEAT_FILE", "/tmp/handwriting2md.heartbeat"))
+# Longest a single file may take (including a first-run model download).
+MAX_BUSY_SECONDS = 3600
+
+
+def beat() -> None:
+    HEARTBEAT.touch()
+
+
+def healthy() -> bool:
+    try:
+        age = time.time() - HEARTBEAT.stat().st_mtime
+    except OSError:
+        return False
+    return age < POLL_INTERVAL + MAX_BUSY_SECONDS
+
+
+def move_without_overwrite(src: Path, dest_dir: Path) -> Path:
+    dest = dest_dir / src.name
+    n = 2
+    while dest.exists():
+        dest = dest_dir / f"{src.stem} ({n}){src.suffix}"
+        n += 1
+    src.replace(dest)
+    return dest
+
 
 def scan_and_process() -> None:
     """Find all supported files in INPUT_DIR, process each, remove on success."""
@@ -69,17 +98,21 @@ def scan_and_process() -> None:
 
     for src in candidates:
         log.info("Processing: %s", src.name)
+        beat()
         try:
-            if src.suffix.lower() in IMAGE_EXTS:
-                process_image_file(
-                    src, OUTPUT_DIR, MODEL_ID,
-                    verbose=True, backend="transformers", quantize=QUANTIZE,
-                )
-            else:
-                process_pdf_file(
-                    src, OUTPUT_DIR, MODEL_ID,
-                    verbose=True, backend="transformers", quantize=QUANTIZE, dpi=DPI,
-                )
+            with tempfile.TemporaryDirectory(dir=OUTPUT_DIR, prefix=".work-") as work:
+                if src.suffix.lower() in IMAGE_EXTS:
+                    result = process_image_file(
+                        src, Path(work), MODEL_ID,
+                        verbose=True, backend="transformers", quantize=QUANTIZE,
+                    )
+                else:
+                    result = process_pdf_file(
+                        src, Path(work), MODEL_ID,
+                        verbose=True, backend="transformers", quantize=QUANTIZE, dpi=DPI,
+                    )
+                written = move_without_overwrite(result, OUTPUT_DIR)
+            log.info("Wrote %s", written.name)
             src.unlink()
             log.info("Done: %s removed from input.", src.name)
         except Exception as exc:
@@ -96,10 +129,14 @@ def main() -> None:
     log.info("  quantize: %s", QUANTIZE or "off")
 
     while True:
+        beat()
         scan_and_process()
+        beat()
         log.info("Sleeping %ds …", POLL_INTERVAL)
         time.sleep(POLL_INTERVAL)
 
 
 if __name__ == "__main__":
+    if "--healthcheck" in sys.argv:
+        sys.exit(0 if healthy() else 1)
     main()

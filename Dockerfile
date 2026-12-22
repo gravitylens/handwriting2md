@@ -17,8 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends software-proper
 WORKDIR /app
 
 # Install Python dependencies first (cached layer unless requirements change)
-COPY requirements-docker.txt .
-RUN pip install --no-cache-dir -r requirements-docker.txt
+COPY requirements-docker.txt constraints-docker.txt ./
+RUN pip install --no-cache-dir -r requirements-docker.txt -c constraints-docker.txt
 
 # Copy application code
 COPY handwriting2md.py service.py ./
@@ -37,5 +37,9 @@ ENV PYTORCH_ALLOC_CONF=expandable_segments:True \
     POLL_INTERVAL=300 \
     DPI=150 \
     QUANTIZE=""
+
+# Unhealthy when the service loop has stopped updating its heartbeat file.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=120s \
+    CMD ["python", "service.py", "--healthcheck"]
 
 CMD ["python", "service.py"]
